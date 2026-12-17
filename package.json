@@ -1,0 +1,12 @@
+{
+  "name": "kc-mys",
+  "version": "2.0.0",
+  "description": "Çok Kullanıcılı Bulut Destekli Müşteri Yönetim ve Ekipman Takip Sistemi (Web & Android)",
+  "main": "web/index.html",
+  "scripts": {
+    "start": "python3 -m http.server 3000 --directory web",
+    "sync:android": "node -e \"const fs=require('fs'); fs.rmSync('android_app/app/src/main/assets',{recursive:true,force:true}); fs.cpSync('web','android_app/app/src/main/assets',{recursive:true}); console.log('Web assets synced to Android!');\"",
+    "build:apk": "npm run sync:android && cd android_app && ./gradlew assembleDebug"
+  },
+  "license": "MIT"
+}

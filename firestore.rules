@@ -1,0 +1,260 @@
+rules_version = '2';
+
+// =============================================================================
+// KC MYS - Cloud Firestore Security Rules (Güvenlik Kuralları)
+// =============================================================================
+// Assumed Data Model (Varsayılan Veri Modeli)
+// =============================================================================
+//
+// Collection: users/{userId}
+// Document ID: Firebase Auth UID (request.auth.uid)
+// Fields:
+//   - uid:       string (required, immutable, 1..128 chars, must equal userId)
+//   - name:      string (required, 1..120 chars) - Kullanıcı adı soyadı
+//   - email:     string (required, immutable, valid email, <= 254 chars)
+//   - role:      string (required, immutable on client, 'admin' | 'rep')
+//   - createdAt: string (required, immutable, 8..64 chars, ISO-8601 date string)
+//
+// Collection: companies/{companyId}
+// Document ID: Auto-generated or client-assigned company document ID
+// Fields:
+//   - id:              string (optional, <= 128 chars)
+//   - name:            string (required, 1..200 chars) - Firma adı
+//   - province:        string (optional, <= 100 chars) - İl
+//   - district:        string (optional, <= 100 chars) - İlçe
+//   - address:         string (optional, <= 500 chars) - Açık adres
+//   - sector:          string (optional, <= 120 chars) - Sektör
+//   - contactPerson:   string (optional, <= 120 chars) - Yetkili kişi
+//   - title:           string (optional, <= 120 chars) - Ünvan
+//   - phone:           string (optional, <= 50 chars)  - Telefon
+//   - email:           string (optional, '' or valid email, <= 254 chars)
+//   - status:          string (optional, <= 60 chars)  - Müşteri durumu
+//   - lastContactDate: string (optional, <= 64 chars)  - Son iletişim tarihi
+//   - reminderDate:    string (optional, <= 64 chars)  - Hatırlatma tarihi
+//   - devices:         map    (optional, <= 50 keys)   - Cihaz / ürün envanteri
+//   - notes:           string (optional, <= 5000 chars)- Görüşme notları
+//   - createdByUid:    string (required, immutable for reps, 1..128 chars)
+//   - createdByName:   string (optional, <= 120 chars) - Kaydı oluşturan temsilci
+//   - createdAt:       string | timestamp (optional, immutable if set, <= 64 chars)
+//   - updatedAt:       string | timestamp (optional, <= 64 chars)
+//
+// =============================================================================
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // =========================================================================
+    // Helper Functions (Yardımcı Fonksiyonlar)
+    // =========================================================================
+
+    // Kullanıcının oturum açıp açmadığını kontrol eder
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+
+    // Kullanıcının kendi belgesine erişip erişmediğini kontrol eder
+    function isOwner(userId) {
+      return isAuthenticated() && request.auth.uid == userId;
+    }
+
+    // Kullanıcının 'admin' rolüne sahip olup olmadığını Firestore profilinden doğrular
+    function isAdmin() {
+      return isAuthenticated() &&
+        exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
+        get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'admin';
+    }
+
+    // Mevcut firma belgesinin oturum açan temsilciye ait olup olmadığını kontrol eder
+    function isCompanyOwner() {
+      return isAuthenticated() &&
+        resource.data.createdByUid == request.auth.uid;
+    }
+
+    // Oluşturma sırasında uid alanının değiştirilmediğini doğrular
+    function uidUnchanged() {
+      return !('uid' in request.resource.data) ||
+        request.resource.data.uid == request.auth.uid;
+    }
+
+    // Güncelleme sırasında uid alanının değiştirilmediğini doğrular
+    function uidNotModified() {
+      return !('uid' in request.resource.data) ||
+        request.resource.data.uid == resource.data.uid;
+    }
+
+    // Zorunlu alanların belgede bulunduğunu doğrular
+    function hasRequiredFields(fields) {
+      return request.resource.data.keys().hasAll(fields);
+    }
+
+    // Belgede yalnızca izin verilen alanların bulunduğunu doğrular (Şema koruması)
+    function hasOnlyAllowedFields(fields) {
+      return request.resource.data.keys().hasOnly(fields);
+    }
+
+    // Belirtilen alanların güncelleme sırasında değiştirilmediğini doğrular
+    function areImmutableFieldsUnchanged(fields) {
+      return !request.resource.data.diff(resource.data).affectedKeys().hasAny(fields);
+    }
+
+    // E-posta formatını doğrular
+    function isValidEmail(email) {
+      return email is string &&
+        email.size() <= 254 &&
+        email.matches("^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\\.[a-zA-Z]{2,}$");
+    }
+
+    // Opsiyonel metin alanı doğrulaması (yoksa, null ise veya sınır içinde string ise geçerli)
+    function isValidOptionalString(data, field, maxLen) {
+      return !(field in data) ||
+        data[field] == null ||
+        (data[field] is string && data[field].size() <= maxLen);
+    }
+
+    // Opsiyonel e-posta alanı doğrulaması (yoksa, null/boş string ise veya geçerli e-posta ise)
+    function isValidOptionalEmail(data, field) {
+      return !(field in data) ||
+        data[field] == null ||
+        data[field] == '' ||
+        isValidEmail(data[field]);
+    }
+
+    // Opsiyonel tarih/zaman alanı doğrulaması (ISO string veya Firestore Timestamp)
+    function isValidOptionalTimestampOrString(data, field) {
+      return !(field in data) ||
+        data[field] == null ||
+        data[field] is timestamp ||
+        (data[field] is string && data[field].size() <= 64);
+    }
+
+    // Opsiyonel map alanı doğrulaması (DoS/kaynak tüketimi koruması)
+    function isValidOptionalMap(data, field, maxKeys) {
+      return !(field in data) ||
+        data[field] == null ||
+        (data[field] is map && data[field].size() <= maxKeys);
+    }
+
+    // =========================================================================
+    // Domain Validators (Alan Doğrulayıcılar - Hem create hem update'te çağrılır)
+    // =========================================================================
+
+    // Kullanıcı profil belgesi doğrulaması
+    function isValidUser(data, userId) {
+      return hasOnlyAllowedFields(['uid', 'name', 'email', 'role', 'createdAt']) &&
+        hasRequiredFields(['uid', 'name', 'email', 'role', 'createdAt']) &&
+        data.uid is string && data.uid == userId && data.uid.size() >= 1 && data.uid.size() <= 128 &&
+        data.name is string && data.name.size() >= 1 && data.name.size() <= 120 &&
+        isValidEmail(data.email) &&
+        data.role in ['admin', 'rep'] &&
+        data.createdAt is string && data.createdAt.size() >= 8 && data.createdAt.size() <= 64;
+    }
+
+    // Firma/müşteri belgesi doğrulaması
+    function isValidCompany(data) {
+      return hasOnlyAllowedFields([
+          'id',
+          'name',
+          'province',
+          'district',
+          'address',
+          'sector',
+          'contactPerson',
+          'title',
+          'phone',
+          'email',
+          'status',
+          'lastContactDate',
+          'reminderDate',
+          'devices',
+          'notes',
+          'createdByUid',
+          'createdByName',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        hasRequiredFields(['name', 'createdByUid']) &&
+        data.name is string && data.name.size() >= 1 && data.name.size() <= 200 &&
+        data.createdByUid is string && data.createdByUid.size() >= 1 && data.createdByUid.size() <= 128 &&
+        isValidOptionalString(data, 'id', 128) &&
+        isValidOptionalString(data, 'province', 100) &&
+        isValidOptionalString(data, 'district', 100) &&
+        isValidOptionalString(data, 'address', 500) &&
+        isValidOptionalString(data, 'sector', 120) &&
+        isValidOptionalString(data, 'contactPerson', 120) &&
+        isValidOptionalString(data, 'title', 120) &&
+        isValidOptionalString(data, 'phone', 50) &&
+        isValidOptionalEmail(data, 'email') &&
+        isValidOptionalString(data, 'status', 60) &&
+        isValidOptionalString(data, 'lastContactDate', 64) &&
+        isValidOptionalString(data, 'reminderDate', 64) &&
+        isValidOptionalMap(data, 'devices', 50) &&
+        isValidOptionalString(data, 'notes', 5000) &&
+        isValidOptionalString(data, 'createdByName', 120) &&
+        isValidOptionalTimestampOrString(data, 'createdAt') &&
+        isValidOptionalTimestampOrString(data, 'updatedAt');
+    }
+
+    // =========================================================================
+    // Collection Rules: users/{userId}
+    // =========================================================================
+    match /users/{userId} {
+      // Kullanıcı yalnızca kendi profilini okuyabilir; admin ekip listesi için tüm profilleri okuyabilir
+      allow read: if isOwner(userId) || isAdmin();
+
+      // Kullanıcı yalnızca kendi profilini ve yalnızca 'rep' rolüyle oluşturabilir
+      // (İstemciden 'admin' yetki yükseltmesi engellenir; admin ataması Firebase Console / Admin SDK ile yapılır)
+      allow create: if isOwner(userId) &&
+        uidUnchanged() &&
+        isValidUser(request.resource.data, userId) &&
+        request.resource.data.role == 'rep';
+
+      // Kullanıcı yalnızca kendi 'name' alanını güncelleyebilir; uid, email, role ve createdAt değiştirilemez
+      allow update: if isOwner(userId) &&
+        uidNotModified() &&
+        isValidUser(request.resource.data, userId) &&
+        areImmutableFieldsUnchanged(['uid', 'email', 'role', 'createdAt']) &&
+        request.resource.data.diff(resource.data).affectedKeys().hasOnly(['name']);
+
+      // İstemci tarafından kullanıcı silme işlemi kapalıdır
+      allow delete: if false;
+    }
+
+    // =========================================================================
+    // Collection Rules: companies/{companyId}
+    // =========================================================================
+    match /companies/{companyId} {
+      // Temsilci yalnızca kendi oluşturduğu firmaları, admin ise tüm firmaları okuyabilir
+      // (Temsilci sorguları mutlaka where('createdByUid', '==', auth.uid) filtresi içermelidir)
+      allow read: if isAdmin() || isCompanyOwner();
+
+      // Temsilci yalnızca createdByUid == kendi UID'si olacak şekilde yeni firma oluşturabilir;
+      // admin herhangi bir geçerli firma belgesi oluşturabilir
+      allow create: if isAuthenticated() &&
+        isValidCompany(request.resource.data) &&
+        (isAdmin() || request.resource.data.createdByUid == request.auth.uid);
+
+      // Temsilci yalnızca kendi firmasını güncelleyebilir ve createdByUid / createdAt alanlarını değiştiremez;
+      // admin herhangi bir firmayı güncelleyebilir (şema doğrulaması her ikisi için de geçerlidir)
+      allow update: if isAuthenticated() &&
+        isValidCompany(request.resource.data) &&
+        (
+          (isAdmin() &&
+            (!('createdAt' in resource.data) || areImmutableFieldsUnchanged(['createdAt']))) ||
+          (isCompanyOwner() &&
+            request.resource.data.createdByUid == request.auth.uid &&
+            areImmutableFieldsUnchanged(['createdByUid']) &&
+            (!('createdAt' in resource.data) || areImmutableFieldsUnchanged(['createdAt'])))
+        );
+
+      // Temsilci yalnızca kendi firmasını, admin ise tüm firmaları silebilir
+      allow delete: if isAdmin() || isCompanyOwner();
+    }
+
+    // =========================================================================
+    // Default Deny (Varsayılan Red)
+    // =========================================================================
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

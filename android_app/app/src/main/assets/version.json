@@ -1,0 +1,18 @@
+{
+  "name": "KC MYS",
+  "version": "2.0.0",
+  "channel": "stable",
+  "description": "Çok Kullanıcılı Bulut Destekli Müşteri Yönetim ve Ekipman Takip Sistemi",
+  "features": [
+    "Opsiyonel Google Firebase Auth & Firestore Canlı Senkronizasyon",
+    "Çok Kullanıcılı Ekip Mimarisi (Temsilci ve Yönetici Rolleri)",
+    "Yönetici Ekip Filtresi (Tüm Ekip veya Temsilci Bazlı Portföy Takibi)",
+    "Kişisel Veri İzolasyonu (Temsilciler sadece kendi müşterilerini görür)",
+    "Çevrimdışı (Offline) Yerel Mod & Tek Tıkla Buluta Aktarım",
+    "Özelleştirilebilir Ekipman Kataloğu & Sık Kullanılan Model Önerileri",
+    "Dinamik Excel (.xlsx) İçe/Dışa Aktarım ve Akıllı Sütun Eşleştirici",
+    "Kartvizit Tarama (Android ML Kit OCR)",
+    "Türkiye 81 İl ve İlçe Kademeli Filtreleme",
+    "Native Kotlin Android WebView Uygulaması"
+  ]
+}
